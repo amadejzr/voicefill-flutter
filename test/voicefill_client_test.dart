@@ -19,7 +19,7 @@ void main() {
         .thenAnswer((_) => const Stream.empty());
     when(() => mockRecorder.state).thenReturn(RecordingState.idle);
     when(() => mockRecorder.isRecording).thenReturn(false);
-    when(() => mockRecorder.dispose()).thenReturn(null);
+    when(() => mockRecorder.dispose()).thenAnswer((_) async {});
   });
 
   tearDown(() {
@@ -35,7 +35,7 @@ void main() {
       );
 
       expect(await vf.storagePath, testStoragePath);
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('startRecording creates file in storage dir and delegates to recorder',
@@ -53,7 +53,7 @@ void main() {
           verify(() => mockRecorder.start(captureAny())).captured;
       expect(captured.single as String, startsWith(testStoragePath));
       expect(captured.single as String, endsWith('.m4a'));
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('stopRecording returns VoiceFillRecording', () async {
@@ -70,7 +70,7 @@ void main() {
       final recording = await vf.stopRecording();
 
       expect(recording.path, '$testStoragePath/test.m4a');
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('stopRecording throws when recorder returns null', () async {
@@ -84,7 +84,7 @@ void main() {
 
       await vf.startRecording();
       expect(() => vf.stopRecording(), throwsA(isA<RecordingException>()));
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('listRecordings returns only m4a files in storage dir', () async {
@@ -102,7 +102,7 @@ void main() {
       final recordings = await vf.listRecordings();
       expect(recordings.length, 2);
       expect(recordings.every((r) => r.path.endsWith('.m4a')), true);
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('listRecordings returns empty list when no recordings', () async {
@@ -113,7 +113,7 @@ void main() {
 
       final recordings = await vf.listRecordings();
       expect(recordings, isEmpty);
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('clearRecordings deletes all files but keeps directory', () async {
@@ -132,7 +132,7 @@ void main() {
       final recordings = await vf.listRecordings();
       expect(recordings, isEmpty);
       expect(dir.existsSync(), true);
-      vf.dispose();
+      await vf.dispose();
     });
 
     test('hasPermission delegates to recorder', () async {
@@ -144,10 +144,10 @@ void main() {
       );
 
       expect(await vf.hasPermission(), true);
-      vf.dispose();
+      await vf.dispose();
     });
 
-    test('exposes state and stateStream from recorder', () {
+    test('exposes state and stateStream from recorder', () async {
       final vf = VoiceFill.withRecorder(
         recorder: mockRecorder,
         storagePath: testStoragePath,
@@ -155,7 +155,7 @@ void main() {
 
       expect(vf.state, RecordingState.idle);
       expect(vf.isRecording, false);
-      vf.dispose();
+      await vf.dispose();
     });
   });
 }

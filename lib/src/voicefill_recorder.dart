@@ -49,8 +49,8 @@ class VoiceFillRecorder {
     return path;
   }
 
-  void dispose() {
-    _recorder.dispose();
-    _stateController.close();
+  Future<void> dispose() async {
+    await _recorder.dispose();
+    await _stateController.close();
   }
 }

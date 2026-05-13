@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'voicefill_recorder.dart';
@@ -14,6 +15,7 @@ class VoiceFill {
       : _customStoragePath = storagePath,
         _recorder = VoiceFillRecorder();
 
+  @visibleForTesting
   VoiceFill.withRecorder({
     String? storagePath,
     required VoiceFillRecorder recorder,
@@ -74,7 +76,7 @@ class VoiceFill {
     }
   }
 
-  void dispose() {
-    _recorder.dispose();
+  Future<void> dispose() async {
+    await _recorder.dispose();
   }
 }

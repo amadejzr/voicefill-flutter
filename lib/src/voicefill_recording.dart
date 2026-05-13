@@ -15,5 +15,10 @@ class VoiceFillRecording {
 
   Future<Uint8List> readAsBytes() => File(path).readAsBytes();
 
-  Future<void> delete() => File(path).delete();
+  Future<void> delete() async {
+    final file = File(path);
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
 }

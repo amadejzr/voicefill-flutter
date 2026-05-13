@@ -20,8 +20,8 @@ void main() {
     when(() => mockRecorder.dispose()).thenAnswer((_) async {});
   });
 
-  tearDown(() {
-    recorder.dispose();
+  tearDown(() async {
+    await recorder.dispose();
   });
 
   group('VoiceFillRecorder', () {
