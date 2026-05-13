@@ -157,5 +157,75 @@ void main() {
       expect(vf.isRecording, false);
       await vf.dispose();
     });
+
+    test('pendingRecordings returns only files that exist on disk', () async {
+      final dir = Directory(testStoragePath);
+      await dir.create(recursive: true);
+      await File('$testStoragePath/recording_1.m4a').writeAsBytes([1, 2]);
+      await File('$testStoragePath/recording_2.m4a').writeAsBytes([3, 4, 5]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final pending = await vf.pendingRecordings();
+      expect(pending.length, 2);
+      expect(pending.every((r) => r.isPending), true);
+      await vf.dispose();
+    });
+
+    test('pendingRecordings returns empty list after all are processed',
+        () async {
+      final dir = Directory(testStoragePath);
+      await dir.create(recursive: true);
+      await File('$testStoragePath/recording_1.m4a').writeAsBytes([1]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final pending = await vf.pendingRecordings();
+      expect(pending.length, 1);
+
+      await pending.first.markProcessed();
+
+      final afterProcessed = await vf.pendingRecordings();
+      expect(afterProcessed, isEmpty);
+      await vf.dispose();
+    });
+
+    test('storageInfo returns correct fileCount and byte total', () async {
+      final dir = Directory(testStoragePath);
+      await dir.create(recursive: true);
+      await File('$testStoragePath/recording_1.m4a').writeAsBytes([1, 2, 3]);
+      await File('$testStoragePath/recording_2.m4a').writeAsBytes([4, 5]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final info = await vf.storageInfo();
+      expect(info.path, testStoragePath);
+      expect(info.fileCount, 2);
+      expect(info.totalBytes, 5);
+      expect(info.isClean, false);
+      await vf.dispose();
+    });
+
+    test('storageInfo isClean is true when no files remain', () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final info = await vf.storageInfo();
+      expect(info.fileCount, 0);
+      expect(info.totalBytes, 0);
+      expect(info.isClean, true);
+      await vf.dispose();
+    });
   });
 }

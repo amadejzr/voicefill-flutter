@@ -68,6 +68,24 @@ class VoiceFill {
         .toList();
   }
 
+  Future<List<VoiceFillRecording>> pendingRecordings() async {
+    final all = await listRecordings();
+    return all.where((r) => r.isPending).toList();
+  }
+
+  Future<StorageInfo> storageInfo() async {
+    final recordings = await pendingRecordings();
+    int totalBytes = 0;
+    for (final r in recordings) {
+      totalBytes += await r.sizeBytes;
+    }
+    return StorageInfo(
+      path: await storagePath,
+      fileCount: recordings.length,
+      totalBytes: totalBytes,
+    );
+  }
+
   Future<void> clearRecordings() async {
     final dir = Directory(await storagePath);
     if (dir.existsSync()) {
@@ -79,4 +97,18 @@ class VoiceFill {
   Future<void> dispose() async {
     await _recorder.dispose();
   }
+}
+
+class StorageInfo {
+  final String path;
+  final int fileCount;
+  final int totalBytes;
+
+  const StorageInfo({
+    required this.path,
+    required this.fileCount,
+    required this.totalBytes,
+  });
+
+  bool get isClean => fileCount == 0;
 }
