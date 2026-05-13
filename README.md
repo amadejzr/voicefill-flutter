@@ -134,21 +134,64 @@ Expected JSON shape (matches `@voicefill/core` output):
 }
 ```
 
-## Permissions
+## Platform Setup
+
+### Android
+
+**1. Set minimum SDK version** in `android/app/build.gradle`:
+
+```gradle
+android {
+    defaultConfig {
+        minSdk = 23
+    }
+}
+```
+
+**2. Add microphone permission** in `android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Optional: if you want bluetooth headset/earbuds support -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <application ...>
+```
+
+### iOS
+
+**1. Add microphone usage description** in `ios/Runner/Info.plist`:
+
+```xml
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>We need microphone access to fill forms with your voice.</string>
+    ...
+</dict>
+```
+
+**2. Set minimum deployment target** to iOS 11.0 or higher in `ios/Podfile`:
+
+```ruby
+platform :ios, '11.0'
+```
+
+### Permissions at Runtime
 
 The first call to `startRecording()` triggers the OS microphone permission dialog. You can check ahead of time with `hasPermission()`. If permission is denied, a `PermissionException` is thrown.
 
-Add to your `AndroidManifest.xml`:
+```dart
+if (!await voiceFill.hasPermission()) {
+  // Show your own UI explaining why you need the mic
+}
 
-```xml
-<uses-permission android:name="android.permission.RECORD_AUDIO" />
-```
-
-iOS requires the `NSMicrophoneUsageDescription` key in `Info.plist`:
-
-```xml
-<key>NSMicrophoneUsageDescription</key>
-<string>We need microphone access to fill forms with your voice.</string>
+try {
+  await voiceFill.startRecording();
+} on PermissionException {
+  // User denied microphone access
+}
 ```
 
 ## Error Handling
