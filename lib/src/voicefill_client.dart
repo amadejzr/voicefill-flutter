@@ -1,0 +1,80 @@
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'voicefill_recorder.dart';
+import 'voicefill_recording.dart';
+import 'voicefill_exception.dart';
+
+class VoiceFill {
+  final String? _customStoragePath;
+  final VoiceFillRecorder _recorder;
+  String? _resolvedStoragePath;
+
+  VoiceFill({String? storagePath})
+      : _customStoragePath = storagePath,
+        _recorder = VoiceFillRecorder();
+
+  VoiceFill.withRecorder({
+    String? storagePath,
+    required VoiceFillRecorder recorder,
+  })  : _customStoragePath = storagePath,
+        _recorder = recorder;
+
+  Stream<RecordingState> get stateStream => _recorder.stateStream;
+  RecordingState get state => _recorder.state;
+  bool get isRecording => _recorder.isRecording;
+
+  Future<bool> hasPermission() => _recorder.hasPermission();
+
+  Future<String> get storagePath async {
+    if (_resolvedStoragePath != null) return _resolvedStoragePath!;
+    if (_customStoragePath != null) {
+      _resolvedStoragePath = _customStoragePath;
+    } else {
+      final tempDir = await getTemporaryDirectory();
+      _resolvedStoragePath = p.join(tempDir.path, 'voicefill');
+    }
+    await Directory(_resolvedStoragePath!).create(recursive: true);
+    return _resolvedStoragePath!;
+  }
+
+  Future<void> startRecording() async {
+    final dir = await storagePath;
+    final timestamp = DateTime.now()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[:\.]'), '-');
+    final path = p.join(dir, 'recording_$timestamp.m4a');
+    await _recorder.start(path);
+  }
+
+  Future<VoiceFillRecording> stopRecording() async {
+    final path = await _recorder.stop();
+    if (path == null) {
+      throw const RecordingException('Recording failed — no file produced');
+    }
+    return VoiceFillRecording(path: path);
+  }
+
+  Future<List<VoiceFillRecording>> listRecordings() async {
+    final dir = Directory(await storagePath);
+    if (!dir.existsSync()) return [];
+    final entities = dir.listSync();
+    return entities
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.m4a'))
+        .map((f) => VoiceFillRecording(path: f.path))
+        .toList();
+  }
+
+  Future<void> clearRecordings() async {
+    final dir = Directory(await storagePath);
+    if (dir.existsSync()) {
+      await dir.delete(recursive: true);
+      await dir.create(recursive: true);
+    }
+  }
+
+  void dispose() {
+    _recorder.dispose();
+  }
+}

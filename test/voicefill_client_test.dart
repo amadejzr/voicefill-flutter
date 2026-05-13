@@ -1,0 +1,161 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:voicefill/src/voicefill_client.dart';
+import 'package:voicefill/src/voicefill_recorder.dart';
+import 'package:voicefill/src/voicefill_exception.dart';
+
+class MockVoiceFillRecorder extends Mock implements VoiceFillRecorder {}
+
+void main() {
+  late MockVoiceFillRecorder mockRecorder;
+  late String testStoragePath;
+
+  setUp(() {
+    mockRecorder = MockVoiceFillRecorder();
+    testStoragePath =
+        '${Directory.systemTemp.path}/voicefill_test_${DateTime.now().millisecondsSinceEpoch}';
+    when(() => mockRecorder.stateStream)
+        .thenAnswer((_) => const Stream.empty());
+    when(() => mockRecorder.state).thenReturn(RecordingState.idle);
+    when(() => mockRecorder.isRecording).thenReturn(false);
+    when(() => mockRecorder.dispose()).thenReturn(null);
+  });
+
+  tearDown(() {
+    final dir = Directory(testStoragePath);
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  group('VoiceFill', () {
+    test('uses custom storage path', () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      expect(await vf.storagePath, testStoragePath);
+      vf.dispose();
+    });
+
+    test('startRecording creates file in storage dir and delegates to recorder',
+        () async {
+      when(() => mockRecorder.start(any())).thenAnswer((_) async {});
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      await vf.startRecording();
+
+      final captured =
+          verify(() => mockRecorder.start(captureAny())).captured;
+      expect(captured.single as String, startsWith(testStoragePath));
+      expect(captured.single as String, endsWith('.m4a'));
+      vf.dispose();
+    });
+
+    test('stopRecording returns VoiceFillRecording', () async {
+      when(() => mockRecorder.start(any())).thenAnswer((_) async {});
+      when(() => mockRecorder.stop())
+          .thenAnswer((_) async => '$testStoragePath/test.m4a');
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      await vf.startRecording();
+      final recording = await vf.stopRecording();
+
+      expect(recording.path, '$testStoragePath/test.m4a');
+      vf.dispose();
+    });
+
+    test('stopRecording throws when recorder returns null', () async {
+      when(() => mockRecorder.start(any())).thenAnswer((_) async {});
+      when(() => mockRecorder.stop()).thenAnswer((_) async => null);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      await vf.startRecording();
+      expect(() => vf.stopRecording(), throwsA(isA<RecordingException>()));
+      vf.dispose();
+    });
+
+    test('listRecordings returns only m4a files in storage dir', () async {
+      final dir = Directory(testStoragePath);
+      await dir.create(recursive: true);
+      await File('$testStoragePath/recording_1.m4a').writeAsBytes([1]);
+      await File('$testStoragePath/recording_2.m4a').writeAsBytes([2]);
+      await File('$testStoragePath/notes.txt').writeAsBytes([3]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final recordings = await vf.listRecordings();
+      expect(recordings.length, 2);
+      expect(recordings.every((r) => r.path.endsWith('.m4a')), true);
+      vf.dispose();
+    });
+
+    test('listRecordings returns empty list when no recordings', () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final recordings = await vf.listRecordings();
+      expect(recordings, isEmpty);
+      vf.dispose();
+    });
+
+    test('clearRecordings deletes all files but keeps directory', () async {
+      final dir = Directory(testStoragePath);
+      await dir.create(recursive: true);
+      await File('$testStoragePath/recording_1.m4a').writeAsBytes([1]);
+      await File('$testStoragePath/recording_2.m4a').writeAsBytes([2]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      await vf.clearRecordings();
+
+      final recordings = await vf.listRecordings();
+      expect(recordings, isEmpty);
+      expect(dir.existsSync(), true);
+      vf.dispose();
+    });
+
+    test('hasPermission delegates to recorder', () async {
+      when(() => mockRecorder.hasPermission()).thenAnswer((_) async => true);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      expect(await vf.hasPermission(), true);
+      vf.dispose();
+    });
+
+    test('exposes state and stateStream from recorder', () {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      expect(vf.state, RecordingState.idle);
+      expect(vf.isRecording, false);
+      vf.dispose();
+    });
+  });
+}
