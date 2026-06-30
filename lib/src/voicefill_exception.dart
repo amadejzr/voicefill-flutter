@@ -21,3 +21,23 @@ class PermissionException extends VoiceFillException {
   @override
   String toString() => 'PermissionException: $message';
 }
+
+class SendException extends VoiceFillException {
+  const SendException(super.message, [super.cause]);
+
+  @override
+  String toString() => 'SendException: $message';
+}
+
+class ClientToolException extends VoiceFillException {
+  final String toolName;
+
+  const ClientToolException(
+    String message, {
+    required this.toolName,
+    Object? cause,
+  }) : super(message, cause);
+
+  @override
+  String toString() => 'ClientToolException($toolName): $message';
+}

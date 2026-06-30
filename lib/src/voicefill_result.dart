@@ -10,7 +10,7 @@ class VoiceFillResult<T> {
   }) {
     return VoiceFillResult(
       data: fromJson(json['data'] as Map<String, dynamic>),
-      transcript: json['transcript'] as String,
+      transcript: json['transcript'] as String? ?? '',
     );
   }
 }

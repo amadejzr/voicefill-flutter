@@ -39,15 +39,18 @@ void main() {
       );
     });
 
-    test('fromJson throws on missing transcript key', () {
+    test('fromJson defaults transcript to empty when absent', () {
       final json = {
         'data': {'name': 'John', 'email': 'john@test.com'},
       };
 
-      expect(
-        () => VoiceFillResult<Contact>.fromJson(json, fromJson: Contact.fromJson),
-        throwsA(isA<TypeError>()),
+      final result = VoiceFillResult<Contact>.fromJson(
+        json,
+        fromJson: Contact.fromJson,
       );
+
+      expect(result.data.name, 'John');
+      expect(result.transcript, '');
     });
   });
 }
