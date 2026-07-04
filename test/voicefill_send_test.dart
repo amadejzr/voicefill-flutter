@@ -7,6 +7,7 @@ import 'package:voicefill/src/voicefill_client.dart';
 import 'package:voicefill/src/voicefill_recorder.dart';
 import 'package:voicefill/src/voicefill_recording.dart';
 import 'package:voicefill/src/voicefill_request.dart';
+import 'package:voicefill/src/voicefill_result.dart';
 import 'package:voicefill/src/voicefill_exception.dart';
 
 class MockVoiceFillRecorder extends Mock implements VoiceFillRecorder {}
@@ -290,8 +291,9 @@ void main() {
     });
   });
 
-  group('sync', () {
-    test('flushes pending recordings, leaving failures in the queue', () async {
+  group('developer-composed flush', () {
+    test('looping pendingRecordings + send flushes the queue, leaving failures',
+        () async {
       // The sender branches on the file name carried by the request.
       final vf = build(sender: (req) async {
         if (req.fileName!.startsWith('fail')) throw Exception('boom');
@@ -300,7 +302,14 @@ void main() {
       final ok = await writeRecording('ok.m4a', [1]);
       final bad = await writeRecording('fail.m4a', [2]);
 
-      final results = await vf.sync();
+      final results = <VoiceFillResult<Map<String, dynamic>>>[];
+      for (final rec in await vf.pendingRecordings()) {
+        try {
+          results.add(await vf.send<Map<String, dynamic>>(rec, decode: (m) => m));
+        } on VoiceFillException {
+          // developer's policy: leave it queued and move on
+        }
+      }
 
       expect(results.length, 1);
       expect(results.single.data, {'ok': true});

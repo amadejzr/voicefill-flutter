@@ -2,7 +2,7 @@
 
 Voice-driven form filling for Flutter. Record audio, manage files, and parse structured responses from your backend.
 
-This is the client-side companion to [`@voicefill/core`](https://github.com/amadejzr/voicefill-core) (the Node.js backend library). The package handles recording and file management — you bring your own HTTP client.
+This is the client-side companion to [`@voicefill/core`](https://github.com/amadejzr/voicefill-core) (the Node.js backend library). The package owns recording, durable offline storage, and the extraction round-trip. It **never imports an HTTP client** — you inject the transport, so the URL, headers, and auth stay entirely yours.
 
 ## Install
 
@@ -15,34 +15,45 @@ dependencies:
 
 ```dart
 import 'package:voicefill/voicefill.dart';
-import 'package:dio/dio.dart';
+import 'package:dio/dio.dart'; // your HTTP client — the package never ships one
 
-// 1. Create client
-final voiceFill = VoiceFill();
+final dio = Dio();
 
-// 2. Record audio
+// 1. Create the client, injecting your transport. URL, headers, and auth are yours.
+final voiceFill = VoiceFill(
+  sender: (request) async {
+    if (request.isResume) {
+      final res = await dio.post(
+        'https://api.example.com/resume',
+        data: request.jsonBody,
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      return (res.data as Map).cast<String, dynamic>();
+    }
+    final res = await dio.post(
+      'https://api.example.com/fill',
+      data: FormData.fromMap({
+        request.fileFieldName: MultipartFile.fromBytes(
+          request.audioBytes!,
+          filename: request.fileName,
+          contentType: DioMediaType.parse(request.mimeType!),
+        ),
+        ...request.fields, // tools, language, context
+      }),
+      options: Options(headers: {'Authorization': 'Bearer $token'}),
+    );
+    return (res.data as Map).cast<String, dynamic>();
+  },
+);
+
+// 2. Record — durably stored offline, survives app restarts.
 await voiceFill.startRecording();
 // ... user talks ...
 final recording = await voiceFill.stopRecording();
 
-// 3. Send with your HTTP client (dio, http, etc.)
-final response = await Dio().post(
-  'https://api.example.com/fill',
-  data: FormData.fromMap({
-    'audio': await MultipartFile.fromFile(
-      recording.path,
-      filename: recording.fileName,
-      contentType: DioMediaType.parse(recording.mimeType),
-    ),
-    'language': 'en',
-  }),
-);
-
-// 4. Parse the response
-final result = VoiceFillResult<Contact>.fromJson(
-  response.data,
-  fromJson: Contact.fromJson,
-);
+// 3. Send when you choose. The SDK drives transcription + structured extraction,
+//    marks the recording processed on success, and leaves it queued on failure.
+final result = await voiceFill.send<Contact>(recording, decode: Contact.fromJson);
 
 print(result.data);       // Contact instance
 print(result.transcript); // "Hi, my name is John Doe..."
@@ -55,10 +66,13 @@ print(result.transcript); // "Hi, my name is John Doe..."
 Main class — handles recording and file management.
 
 ```dart
-// Default storage (app temp directory)
+// Default storage (app support directory)
 final voiceFill = VoiceFill();
 
-// Custom storage path
+// Pick a base location: applicationSupport (default), documents, or temporary
+final voiceFill = VoiceFill(storageLocation: StorageLocation.documents);
+
+// Custom storage path (takes precedence over storageLocation)
 final voiceFill = VoiceFill(storagePath: '/path/to/recordings');
 ```
 
@@ -70,6 +84,10 @@ final granted = await voiceFill.hasPermission();
 
 // Start recording (AAC/m4a format)
 await voiceFill.startRecording();
+
+// Or write to an exact path you control (e.g. group by order/session).
+// Custom-path recordings live outside the managed queue — you own cleanup.
+await voiceFill.startRecording(path: '/your/dir/order-7.m4a');
 
 // Check state
 voiceFill.isRecording;  // bool
@@ -87,14 +105,63 @@ final recording = await voiceFill.stopRecording();
 #### File Management
 
 ```dart
-// List all recordings in storage
+// List all recordings in the managed queue (recurses sub-folders)
 final recordings = await voiceFill.listRecordings();
 
-// Delete all recordings
+// Only the ones still waiting to be sent
+final pending = await voiceFill.pendingRecordings();
+
+// Size + count of the offline queue
+final info = await voiceFill.storageInfo();
+
+// Delete every managed recording (leaves other files/dirs untouched)
 await voiceFill.clearRecordings();
 
 // Clean up when done
 voiceFill.dispose();
+```
+
+#### Sending & offline sync
+
+The package **never imports an HTTP client.** You inject a `VoiceFillSender` — a
+function that carries one request over *your* transport (base URL, headers, auth,
+socket-level retries) and returns the backend's decoded JSON. The SDK owns
+recording, durable storage, and the extraction round-trip; you own the network.
+
+A request comes in one of two shapes — branch on `request.isResume`:
+
+- **Upload** (`isResume == false`) — `multipart/form-data`: put `request.audioBytes`
+  under `request.fileFieldName`, and spread `request.fields` (tools, language, context).
+- **Resume** (`isResume == true`) — a JSON body in `request.jsonBody`, returning the
+  device's client-tool results to a paused extraction.
+
+```dart
+// Send one recording when you choose. On success it leaves the queue;
+// on failure it stays queued so you can retry it later.
+final result = await voiceFill.send<Contact>(recording, decode: Contact.fromJson);
+```
+
+There is deliberately **no built-in `sync()`**. Flushing the backlog is policy —
+ordering, concurrency, retry, backoff, which recordings to send — and that's
+yours to own. Compose it from the two primitives:
+
+```dart
+for (final rec in await voiceFill.pendingRecordings()) {
+  try {
+    await voiceFill.send<Contact>(rec, decode: Contact.fromJson);
+  } on VoiceFillException {
+    // your policy: retry, back off, stop, log — whatever fits your app
+  }
+}
+```
+
+On-device **client tools** let the backend ask the device to look something up
+mid-extraction (a local contact, a saved draft). Register handlers by name:
+
+```dart
+voiceFill.onClientTool('lookupLocalContact', (args) async {
+  return await myContacts.find(args['name']);
+});
 ```
 
 ### `VoiceFillRecording`
@@ -212,11 +279,15 @@ try {
 
 ## Storage
 
-Recordings are saved as `.m4a` files (AAC-LC codec). By default, they go to the app's temporary directory under a `voicefill/` subfolder.
+Recordings are saved as `.m4a` files (AAC-LC codec). By default, they go to the app's support directory under a `voicefill/` subfolder.
 
-Override with a custom path:
+Choose a different base location, or override with a fully custom path:
 
 ```dart
+// applicationSupport (default), documents, or temporary
+final voiceFill = VoiceFill(storageLocation: StorageLocation.documents);
+
+// Fully custom path (wins over storageLocation)
 final voiceFill = VoiceFill(storagePath: '/path/to/my/recordings');
 ```
 

@@ -10,8 +10,11 @@ import 'voicefill_result.dart';
 import 'voicefill_tools.dart';
 import 'voicefill_exception.dart';
 
+enum StorageLocation { applicationSupport, documents, temporary }
+
 class VoiceFill {
   final String? _customStoragePath;
+  final StorageLocation _storageLocation;
   final VoiceFillRecorder _recorder;
   final VoiceFillSender? _sender;
   final String _fileFieldName;
@@ -20,9 +23,11 @@ class VoiceFill {
 
   VoiceFill({
     String? storagePath,
+    StorageLocation storageLocation = StorageLocation.applicationSupport,
     VoiceFillSender? sender,
     String fileFieldName = 'audio',
   })  : _customStoragePath = storagePath,
+        _storageLocation = storageLocation,
         _sender = sender,
         _fileFieldName = fileFieldName,
         _recorder = VoiceFillRecorder();
@@ -30,10 +35,12 @@ class VoiceFill {
   @visibleForTesting
   VoiceFill.withRecorder({
     String? storagePath,
+    StorageLocation storageLocation = StorageLocation.applicationSupport,
     required VoiceFillRecorder recorder,
     VoiceFillSender? sender,
     String fileFieldName = 'audio',
   })  : _customStoragePath = storagePath,
+        _storageLocation = storageLocation,
         _sender = sender,
         _fileFieldName = fileFieldName,
         _recorder = recorder;
@@ -54,20 +61,32 @@ class VoiceFill {
     if (_customStoragePath != null) {
       _resolvedStoragePath = _customStoragePath;
     } else {
-      final tempDir = await getTemporaryDirectory();
-      _resolvedStoragePath = p.join(tempDir.path, 'voicefill');
+      final baseDir = switch (_storageLocation) {
+        StorageLocation.applicationSupport =>
+          await getApplicationSupportDirectory(),
+        StorageLocation.documents => await getApplicationDocumentsDirectory(),
+        StorageLocation.temporary => await getTemporaryDirectory(),
+      };
+      _resolvedStoragePath = p.join(baseDir.path, 'voicefill');
     }
     await Directory(_resolvedStoragePath!).create(recursive: true);
     return _resolvedStoragePath!;
   }
 
-  Future<void> startRecording() async {
+  /// Starts a recording. When [path] is given, writes to that exact absolute
+  /// path (the developer owns it, and it lives outside the managed queue);
+  /// otherwise writes an auto-timestamped file into the managed storage root.
+  Future<void> startRecording({String? path}) async {
+    if (path != null) {
+      await _recorder.start(path);
+      return;
+    }
     final dir = await storagePath;
     final timestamp = DateTime.now()
         .toIso8601String()
         .replaceAll(RegExp(r'[:\.]'), '-');
-    final path = p.join(dir, 'recording_$timestamp.m4a');
-    await _recorder.start(path);
+    final generated = p.join(dir, 'recording_$timestamp.m4a');
+    await _recorder.start(generated);
   }
 
   Future<VoiceFillRecording> stopRecording() async {
@@ -81,8 +100,8 @@ class VoiceFill {
   Future<List<VoiceFillRecording>> listRecordings() async {
     final dir = Directory(await storagePath);
     if (!dir.existsSync()) return [];
-    final entities = dir.listSync();
-    return entities
+    return dir
+        .listSync(recursive: true)
         .whereType<File>()
         .where((f) => f.path.endsWith('.m4a'))
         .map((f) => VoiceFillRecording(path: f.path))
@@ -108,10 +127,8 @@ class VoiceFill {
   }
 
   Future<void> clearRecordings() async {
-    final dir = Directory(await storagePath);
-    if (dir.existsSync()) {
-      await dir.delete(recursive: true);
-      await dir.create(recursive: true);
+    for (final recording in await listRecordings()) {
+      await recording.delete();
     }
   }
 
@@ -215,33 +232,6 @@ class VoiceFill {
 
       throw SendException('Unrecognized response status: $status');
     }
-  }
-
-  /// Flushes the offline backlog: sends every pending recording through [send],
-  /// marking the successful ones processed and leaving failures in the queue.
-  /// Returns the raw (untyped) results that succeeded.
-  Future<List<VoiceFillResult<Map<String, dynamic>>>> sync({
-    String? endpoint,
-    List<String>? tools,
-    String? language,
-    int maxRounds = 5,
-  }) async {
-    final results = <VoiceFillResult<Map<String, dynamic>>>[];
-    for (final rec in await pendingRecordings()) {
-      try {
-        results.add(await send<Map<String, dynamic>>(
-          rec,
-          decode: (m) => m,
-          endpoint: endpoint,
-          tools: tools,
-          language: language,
-          maxRounds: maxRounds,
-        ));
-      } on VoiceFillException {
-        // Leave this recording pending and continue with the rest.
-      }
-    }
-    return results;
   }
 
   Future<Map<String, dynamic>> _invoke(

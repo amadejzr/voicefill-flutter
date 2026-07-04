@@ -1,11 +1,28 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:voicefill/src/voicefill_client.dart';
 import 'package:voicefill/src/voicefill_recorder.dart';
 import 'package:voicefill/src/voicefill_exception.dart';
 
 class MockVoiceFillRecorder extends Mock implements VoiceFillRecorder {}
+
+class FakePathProvider extends PathProviderPlatform
+    with MockPlatformInterfaceMixin {
+  FakePathProvider(this.root);
+  final String root;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => '$root/support';
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => '$root/documents';
+
+  @override
+  Future<String?> getTemporaryPath() async => '$root/temp';
+}
 
 void main() {
   late MockVoiceFillRecorder mockRecorder;
@@ -15,6 +32,7 @@ void main() {
     mockRecorder = MockVoiceFillRecorder();
     testStoragePath =
         '${Directory.systemTemp.path}/voicefill_test_${DateTime.now().millisecondsSinceEpoch}';
+    PathProviderPlatform.instance = FakePathProvider(testStoragePath);
     when(() => mockRecorder.stateStream)
         .thenAnswer((_) => const Stream.empty());
     when(() => mockRecorder.state).thenReturn(RecordingState.idle);
@@ -53,6 +71,23 @@ void main() {
           verify(() => mockRecorder.start(captureAny())).captured;
       expect(captured.single as String, startsWith(testStoragePath));
       expect(captured.single as String, endsWith('.m4a'));
+      await vf.dispose();
+    });
+
+    test('startRecording uses the developer-supplied path verbatim', () async {
+      when(() => mockRecorder.start(any())).thenAnswer((_) async {});
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      const customPath = '/custom/place/order-7.m4a';
+      await vf.startRecording(path: customPath);
+
+      final captured =
+          verify(() => mockRecorder.start(captureAny())).captured;
+      expect(captured.single as String, customPath);
       await vf.dispose();
     });
 
@@ -132,6 +167,43 @@ void main() {
       final recordings = await vf.listRecordings();
       expect(recordings, isEmpty);
       expect(dir.existsSync(), true);
+      await vf.dispose();
+    });
+
+    test('listRecordings finds m4a files nested in sub-folders', () async {
+      await Directory('$testStoragePath/orders').create(recursive: true);
+      await File('$testStoragePath/top.m4a').writeAsBytes([1]);
+      await File('$testStoragePath/orders/nested.m4a').writeAsBytes([2]);
+      await File('$testStoragePath/orders/notes.txt').writeAsBytes([3]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      final recordings = await vf.listRecordings();
+      expect(recordings.length, 2);
+      expect(recordings.every((r) => r.path.endsWith('.m4a')), true);
+      await vf.dispose();
+    });
+
+    test('clearRecordings deletes managed m4a files but spares other files',
+        () async {
+      await Directory('$testStoragePath/orders').create(recursive: true);
+      await File('$testStoragePath/top.m4a').writeAsBytes([1]);
+      await File('$testStoragePath/orders/nested.m4a').writeAsBytes([2]);
+      await File('$testStoragePath/keep.txt').writeAsBytes([3]);
+
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+      );
+
+      await vf.clearRecordings();
+
+      expect(await vf.listRecordings(), isEmpty);
+      expect(File('$testStoragePath/keep.txt').existsSync(), true);
+      expect(Directory(testStoragePath).existsSync(), true);
       await vf.dispose();
     });
 
@@ -225,6 +297,43 @@ void main() {
       expect(info.fileCount, 0);
       expect(info.totalBytes, 0);
       expect(info.isClean, true);
+      await vf.dispose();
+    });
+  });
+
+  group('VoiceFill storage location', () {
+    test('defaults to application support directory', () async {
+      final vf = VoiceFill.withRecorder(recorder: mockRecorder);
+      expect(await vf.storagePath, '$testStoragePath/support/voicefill');
+      await vf.dispose();
+    });
+
+    test('documents location resolves to documents directory', () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storageLocation: StorageLocation.documents,
+      );
+      expect(await vf.storagePath, '$testStoragePath/documents/voicefill');
+      await vf.dispose();
+    });
+
+    test('temporary location resolves to temporary directory', () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storageLocation: StorageLocation.temporary,
+      );
+      expect(await vf.storagePath, '$testStoragePath/temp/voicefill');
+      await vf.dispose();
+    });
+
+    test('explicit storagePath takes precedence over storageLocation',
+        () async {
+      final vf = VoiceFill.withRecorder(
+        recorder: mockRecorder,
+        storagePath: testStoragePath,
+        storageLocation: StorageLocation.documents,
+      );
+      expect(await vf.storagePath, testStoragePath);
       await vf.dispose();
     });
   });

@@ -20,3 +20,5 @@ dev_dependencies:
     sdk: flutter
   mocktail: ^1.0.0
   flutter_lints: ^5.0.0
+  path_provider_platform_interface: ^2.1.0
+  plugin_platform_interface: ^2.1.0
